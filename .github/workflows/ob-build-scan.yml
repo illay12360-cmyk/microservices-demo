@@ -1,0 +1,110 @@
+name: ob-build-scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        description: "Рівень експерименту (l0, l1, l2 ...)"
+        default: "l0"
+  push:
+    branches: [ main ]
+    paths: [ "src/**" ]
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_VERSION: "0.76.2"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: |
+          m=$(find src -name Dockerfile | grep -vE 'loadgenerator|shoppingassistant' | sort \
+            | jq -R -s -c 'split("\n") | map(select(length>0)) | map({svc: split("/")[1], ctx: sub("/Dockerfile$"; "")}) | unique_by(.svc)')
+          echo "$m"
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      IMG: ${{ vars.ACR_LOGIN_SERVER }}/ob/${{ matrix.svc }}:${{ inputs.level || 'l0' }}-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Trivy (pinned + SHA-256)
+        run: |
+          V="${TRIVY_VERSION}"
+          BASE="https://github.com/aquasecurity/trivy/releases/download/v${V}"
+          curl -sSLO "${BASE}/trivy_${V}_Linux-64bit.tar.gz"
+          curl -sSLO "${BASE}/trivy_${V}_checksums.txt"
+          grep " trivy_${V}_Linux-64bit.tar.gz$" "trivy_${V}_checksums.txt" | sha256sum -c -
+          tar -xzf "trivy_${V}_Linux-64bit.tar.gz" trivy && sudo mv trivy /usr/local/bin/
+
+      - name: Build
+        run: docker build -t "$IMG" "${{ matrix.ctx }}"
+
+      - name: Scan
+        run: |
+          mkdir -p out
+          trivy image -q --scanners vuln --format json -o "out/${{ matrix.svc }}.json" "$IMG"
+          U=$(docker image inspect --format '{{.Config.User}}' "$IMG")
+          S=$(docker image inspect --format '{{.Size}}' "$IMG")
+          jq -n --arg u "$U" --argjson s "$S" '{user:$u, size:$s}' > "out/${{ matrix.svc }}.meta.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trivy-${{ matrix.svc }}
+          path: out/
+
+      - name: Push to ACR
+        run: |
+          echo "${{ secrets.ACR_PASSWORD }}" | docker login "${{ vars.ACR_LOGIN_SERVER }}" -u "${{ secrets.ACR_USERNAME }}" --password-stdin
+          docker push "$IMG"
+
+  summary:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: trivy-*
+          path: out
+          merge-multiple: true
+      - name: Summary table
+        run: |
+          L="${{ inputs.level || 'l0' }}"
+          echo "service,critical,high,medium,low,unknown,os,libs,total,user,size_mb" > "summary-$L.csv"
+          for f in out/*.json; do
+            case "$f" in *.meta.json) continue;; esac
+            s=$(basename "$f" .json)
+            cnt(){ jq "[.Results[]?.Vulnerabilities[]? | select(.Severity==\"$1\")] | length" "$f"; }
+            os=$(jq '[.Results[]? | select(.Class=="os-pkgs") | .Vulnerabilities[]?] | length' "$f")
+            libs=$(jq '[.Results[]? | select(.Class=="lang-pkgs") | .Vulnerabilities[]?] | length' "$f")
+            tot=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$f")
+            u=$(jq -r '.user' "out/$s.meta.json"); mb=$(jq '.size/1048576 | floor' "out/$s.meta.json")
+            echo "$s,$(cnt CRITICAL),$(cnt HIGH),$(cnt MEDIUM),$(cnt LOW),$(cnt UNKNOWN),$os,$libs,$tot,${u:-root},$mb" >> "summary-$L.csv"
+          done
+          {
+            echo "### Online Boutique — рівень $L"
+            echo ""
+            echo "| Сервіс | CRIT | HIGH | MED | LOW | UNK | ОС | Бібл. | Усього | USER | МБ |"
+            echo "|---|---|---|---|---|---|---|---|---|---|---|"
+            tail -n +2 "summary-$L.csv" | awk -F, '{printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11}'
+            tail -n +2 "summary-$L.csv" | awk -F, '{c+=$2;h+=$3;m+=$4;l+=$5;u+=$6;o+=$7;b+=$8;t+=$9} END {printf "| **Разом** | %d | %d | %d | %d | %d | %d | %d | %d | | |\n",c,h,m,l,u,o,b,t}'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summary-${{ inputs.level || 'l0' }}
+          path: summary-*.csv
