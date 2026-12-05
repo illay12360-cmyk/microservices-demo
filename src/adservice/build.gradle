@@ -117,3 +117,8 @@ applicationDistribution.into('bin') {
     from(adServiceClient)
     fileMode = 0755
 }
+
+// L2 remediation: CVE-2026-75595 in io.netty:netty-handler - align all Netty modules to the fixed version
+dependencies {
+    implementation platform('io.netty:netty-bom:4.2.17.Final')
+}

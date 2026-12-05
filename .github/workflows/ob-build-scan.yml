@@ -63,7 +63,8 @@ jobs:
         run: |
           mkdir -p out
           trivy image -q --scanners vuln --format json -o "out/$S.json" "$IMG"
-          trivy config -q --format json -o "out/$S.cfg.json" "${{ matrix.ctx }}"
+          mkdir -p /tmp/df && cp "${{ matrix.ctx }}/Dockerfile" /tmp/df/
+          trivy config -q --format json -o "out/$S.cfg.json" /tmp/df
           CF=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL" and (.FixedVersion // "") != "")] | length' "out/$S.json")
           MC=$(jq '[.Results[]?.Misconfigurations[]? | select(.Status=="FAIL" and (.Severity=="HIGH" or .Severity=="CRITICAL"))] | length' "out/$S.cfg.json")
           U=$(docker image inspect --format '{{.Config.User}}' "$IMG"); SZ=$(docker image inspect --format '{{.Size}}' "$IMG")
@@ -78,7 +79,7 @@ jobs:
           echo "Fixable CRITICAL: $CF | Dockerfile HIGH/CRITICAL: $MC"
           if [ "$CF" -gt 0 ] || [ "$MC" -gt 0 ]; then
             trivy image -q --scanners vuln --severity CRITICAL --ignore-unfixed "$IMG"
-            trivy config -q --severity HIGH,CRITICAL "${{ matrix.ctx }}"
+            trivy config -q --severity HIGH,CRITICAL /tmp/df
             echo "::error::Security gate FAILED for $S - image is NOT pushed to ACR"; exit 1
           fi
       - name: Push to ACR
