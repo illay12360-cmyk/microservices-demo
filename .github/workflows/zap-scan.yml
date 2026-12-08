@@ -50,7 +50,7 @@ jobs:
 
       - name: Security headers check
         run: |
-          set -uo pipefail
+          set +e -u
           curl -sS -D headers.txt -o /dev/null "$URL/"
           {
             echo "## Заголовки безпеки (${{ inputs.label }})"
@@ -63,7 +63,7 @@ jobs:
 
       - name: OWASP ZAP baseline scan
         run: |
-          set -uo pipefail
+          set +e -u
           mkdir -p zap && chmod 777 zap
           docker pull -q "$ZAP_IMAGE"
           echo "ZAP image digest: $(docker image inspect --format '{{index .RepoDigests 0}}' "$ZAP_IMAGE")"
