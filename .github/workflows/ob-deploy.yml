@@ -11,7 +11,7 @@ env:
   ACR: ${{ vars.ACR_LOGIN_SERVER }}
   RG: ${{ vars.AZURE_RG }}
   COSIGN_VERSION: "v3.1.6"
-  SERVICES: "adservice cartservice checkoutservice currencyservice emailservice frontend paymentservice productcatalogservice recommendationservice shippingservice"
+  SERVICES: "adservice cartservice checkoutservice currencyservice emailservice frontend paymentservice productcatalogservice recommendationservice shippingservice edgeproxy"
   CERT_ID: "https://github.com/${{ github.repository }}/.github/workflows/ob-build-scan.yml@refs/heads/main"
   CERT_ISS: "https://token.actions.githubusercontent.com"
 jobs:
@@ -89,4 +89,4 @@ jobs:
             az containerapp update -g "$RG" -n "$s" --image "$REF" -o none < /dev/null
             echo "🚀 $s → $REF"
           done < digests.txt
-          echo "**✅ Розгорнуто 10/10 сервісів за дайджестом**" >> $GITHUB_STEP_SUMMARY
+          echo "**✅ Розгорнуто 11/11 сервісів за дайджестом**" >> $GITHUB_STEP_SUMMARY

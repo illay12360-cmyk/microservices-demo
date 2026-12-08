@@ -10,7 +10,7 @@ permissions:
   contents: read
 env:
   RG: ${{ vars.AZURE_RG }}
-  APP: frontend
+  APP: ${{ vars.EDGE_APP || 'frontend' }}
   ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable
 jobs:
   zap-baseline:
@@ -57,9 +57,20 @@ jobs:
             echo "| Заголовок | Значення |"; echo "|---|---|"
             for h in Strict-Transport-Security Content-Security-Policy X-Frame-Options X-Content-Type-Options Referrer-Policy Permissions-Policy Server; do
               v=$(grep -i "^$h:" headers.txt | head -1 | cut -d' ' -f2- | tr -d '\r' | cut -c1-80)
-              echo "| $h | ${v:-❌ відсутній} |"
+              if [ "$h" = "Server" ]; then echo "| $h | ${v:-✅ не розкривається} |"; else echo "| $h | ${v:-❌ відсутній} |"; fi
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Rate limit test (150 requests, 50 parallel)
+        run: |
+          set +e -u
+          {
+            echo "## Rate limiting (${{ inputs.label }})"
+            echo '```'
+            seq 150 | xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code}\n' "$URL/" | sort | uniq -c
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          sleep 5
 
       - name: OWASP ZAP baseline scan
         run: |
