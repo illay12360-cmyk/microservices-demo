@@ -87,10 +87,26 @@ jobs:
             trivy config -q --severity HIGH,CRITICAL /tmp/df
             echo "::error::Security gate FAILED for $S - image is NOT pushed to ACR"; exit 1
           fi
-      - name: Push to ACR
+      - name: Registry login (GitHub OIDC -> Entra ID -> ACR token, no password)
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_BUILD_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ACR: ${{ vars.ACR_LOGIN_SERVER }}
         run: |
-          echo "${{ secrets.ACR_PASSWORD }}" | docker login "${{ vars.ACR_LOGIN_SERVER }}" -u "${{ secrets.ACR_USERNAME }}" --password-stdin
-          docker push "$IMG"
+          set -euo pipefail
+          OIDC=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          echo "::add-mask::$OIDC"
+          az login --service-principal -u "$AZURE_CLIENT_ID" -t "$AZURE_TENANT_ID" --federated-token "$OIDC" --allow-no-subscriptions -o none
+          AAD=$(az account get-access-token --tenant "$AZURE_TENANT_ID" --query accessToken -o tsv)
+          echo "::add-mask::$AAD"
+          RT=$(curl -sSf -X POST "https://$ACR/oauth2/exchange" \
+            --data-urlencode grant_type=access_token --data-urlencode "service=$ACR" \
+            --data-urlencode "tenant=$AZURE_TENANT_ID" --data-urlencode "access_token=$AAD" | jq -r .refresh_token)
+          echo "::add-mask::$RT"
+          echo "$RT" | docker login "$ACR" -u 00000000-0000-0000-0000-000000000000 --password-stdin
+      - name: Push to ACR
+        run: docker push "$IMG"
       - name: Resolve digest
         id: d
         run: |
